@@ -1,0 +1,366 @@
+<!DOCTYPE html> 
+<html lang="no">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kyrre 🎶</title>
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    /* Fullskjerms wrapper (den vi tar i fullscreen) */
+    #videoWrapper {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #000;
+    }
+
+    #songVideo {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    /* Bakgrunns-lys (inspo) */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: -20%;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(56,189,248,0.18), transparent 60%),
+        radial-gradient(circle at 80% 90%, rgba(236,72,153,0.18), transparent 55%);
+      mix-blend-mode: screen;
+      opacity: 0.75;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    /* Flytende ansikt over videoen */
+    #floatingFace {
+      position: fixed;
+      width: 180px;
+      height: 180px;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 2px solid rgba(248,250,252,0.95);
+      background: #020617;
+      box-shadow:
+        0 0 12px rgba(15,23,42,0.9),
+        0 0 26px rgba(56,189,248,0.8);
+      pointer-events: none;   /* blokker ikke play/fullscreen */
+      z-index: 5;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    /* Ny form etter 1:05 */
+    #floatingFace.side-mode {
+      width: 220px;
+      height: 220px;
+      border-radius: 48px;
+    }
+
+    #floatingFace.bass-mode {
+      /* ekstra glow etter dropp */
+      box-shadow:
+        0 0 18px rgba(15,23,42,0.95),
+        0 0 40px rgba(236,72,153,0.95),
+        0 0 65px rgba(59,130,246,0.9);
+    }
+
+    #floatingFace img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* Konfetti */
+    #confetti {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 4;
+    }
+
+    .confetti-piece {
+      position: absolute;
+      width: 8px;
+      height: 16px;
+      opacity: 0.95;
+      border-radius: 2px;
+      animation: confettiFall linear forwards;
+    }
+
+    @keyframes confettiFall {
+      0% {
+        transform: translate3d(var(--x-start), -10vh, 0) rotate(0deg);
+      }
+      100% {
+        transform: translate3d(var(--x-end), 110vh, 0) rotate(540deg);
+      }
+    }
+
+    /* Liten fullscreen-knapp (fordi vi skrur av den innebygde) */
+    #fsBtn {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 6;
+      padding: 8px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(248,250,252,0.8);
+      background: rgba(15,23,42,0.85);
+      color: #e5e7eb;
+      font-size: 14px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      backdrop-filter: blur(6px);
+    }
+
+    #fsBtn span {
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    #fsBtn:hover {
+      background: rgba(30,64,175,0.9);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="videoWrapper">
+    <!-- Vi skrur AV innebygd fullscreen-knapp, bruker egen -->
+    <video
+      id="songVideo"
+      src="Kdog.mp4"
+      controls
+      playsinline
+      controlslist="nodownload noplaybackrate nofullscreen"
+    ></video>
+  </div>
+
+  <!-- Flytende ansikt – bruker Kdog.png -->
+  <div id="floatingFace">
+    <img src="Kdog.png" alt="Kyrre" />
+  </div>
+
+  <!-- Konfetti -->
+  <div id="confetti"></div>
+
+  <!-- Egen fullscreen-knapp -->
+  <button id="fsBtn" type="button">
+    <span>⛶</span> Fullscreen
+  </button>
+
+  <script>
+    const video      = document.getElementById('songVideo');
+    const wrapper    = document.getElementById('videoWrapper');
+    const face       = document.getElementById('floatingFace');
+    const confettiEl = document.getElementById('confetti');
+    const fsBtn      = document.getElementById('fsBtn');
+
+    const DROP1_TIME      = 54.5;  // sek
+    const BPM             = 156;
+    const BEAT_INTERVAL   = 60 / BPM; // ~0.3846s per beat
+    const SIDE_MODE_START = 65;   // 1:05
+    const SIDE_MODE_FULL  = 90;   // 1:30
+
+    let dropTriggered      = false;
+    let animating          = false;
+    let sideModeActivated  = false;
+
+    /* ---------- Fullscreen på wrapper (ikke bare video) ---------- */
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        wrapper.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    fsBtn.addEventListener('click', toggleFullscreen);
+    // Dobbeltklikk på video for fullscreen
+    wrapper.addEventListener('dblclick', toggleFullscreen);
+    // "f" for fullscreen
+    window.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'f') toggleFullscreen();
+    });
+
+    /* ---------- Animasjon koblet til videoens tid ---------- */
+
+    video.addEventListener('play', () => {
+      if (!animating) {
+        animating = true;
+        requestAnimationFrame(loop);
+      }
+    });
+
+    video.addEventListener('pause', () => {
+      animating = false;
+    });
+
+    video.addEventListener('ended', () => {
+      animating = false;
+    });
+
+    function loop() {
+      if (!animating) return;
+
+      const t = video.currentTime || 0;
+
+      // 1) Puls på 156 BPM
+      const beatPhase = (t / BEAT_INTERVAL) % 1;           // 0–1
+      const beatSine  = Math.sin(beatPhase * 2 * Math.PI); // -1–1
+
+      const afterDrop = t >= DROP1_TIME;
+
+      // Side-modus progresjon: 0 før 1:05, 1 ved 1:30
+      let sideProgress = (t - SIDE_MODE_START) / (SIDE_MODE_FULL - SIDE_MODE_START);
+      if (sideProgress < 0) sideProgress = 0;
+      if (sideProgress > 1) sideProgress = 1;
+
+      // Aktiver ny form når vi går inn i side-modus
+      if (!sideModeActivated && t >= SIDE_MODE_START) {
+        sideModeActivated = true;
+        face.classList.add('side-mode');
+      }
+
+      // Skalering: roligere før dropp, sykere etter dropp,
+      // og enda mer "klikk" når sideProgress går mot 1
+      let baseScale, ampScale;
+      if (sideProgress > 0) {
+        // Når vi er i venstre-modus
+        baseScale = 1.3;
+        // Øker amplitude gradvis frem mot 1:30
+        ampScale  = 0.4 + 0.6 * sideProgress; // 0.4 → 1.0
+      } else {
+        baseScale = afterDrop ? 1.5 : 1.0;
+        ampScale  = afterDrop ? 0.7  : 0.18;
+      }
+      const scale = baseScale + ampScale * beatSine;
+
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const S = Math.min(W, H);
+
+      const marginX = W * 0.10; // 10% fra kantene horisontalt
+      const marginY = H * 0.10; // 10% fra kantene vertikalt
+
+      let x, y;
+
+      if (sideProgress > 0) {
+        // 2) Venstreside fra 1:05 → 1:30, med mer og mer "klikk"
+
+        // Basen ligger på venstre side, men ikke helt inn i kanten
+        const baseX = marginX + W * 0.08; // ca 18% inn
+        const baseY = H * 0.5;
+
+        // Amplitude øker med sideProgress
+        const minAmp = S * 0.02;
+        const maxAmp = S * 0.14;
+        const amp    = minAmp + (maxAmp - minAmp) * sideProgress;
+
+        // "Klikking": høyere frekvens + litt kaos
+        const jitterX = Math.sin(t * 7.5) + Math.sin(t * 13.7);
+        const jitterY = Math.cos(t * 6.3) + Math.sin(t * 11.1);
+
+        let rawX = baseX + jitterX * amp;
+        let rawY = baseY + jitterY * amp;
+
+        // Sørg for at sentrum holder seg minst 10 % fra kantene
+        const minX = marginX;
+        const maxX = W - marginX;
+        const minY = marginY;
+        const maxY = H - marginY;
+
+        x = Math.min(Math.max(rawX, minX), maxX);
+        y = Math.min(Math.max(rawY, minY), maxY);
+      } else {
+        // 3) Original flytebane før side-modus
+        const centerX = afterDrop ? W * 0.5  : W * 0.28; // venstre side før dropp
+        const centerY = H * 0.5;
+
+        const ampX = S * (afterDrop ? 0.32 : 0.18);
+        const ampY = S * (afterDrop ? 0.28 : 0.20);
+
+        const extraX = afterDrop ? Math.sin(t * 4.0) * (S * 0.03) : 0;
+        const extraY = afterDrop ? Math.cos(t * 3.4) * (S * 0.03) : 0;
+
+        x = centerX + Math.cos(t * 0.8) * ampX + extraX;
+        y = centerY + Math.sin(t * 1.05) * ampY + extraY;
+      }
+
+      face.style.left = x + 'px';
+      face.style.top  = y + 'px';
+      face.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+
+      // Dropp-effekter (en gang)
+      if (!dropTriggered && afterDrop) {
+        dropTriggered = true;
+        triggerDrop();
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    function triggerDrop() {
+      face.classList.add('bass-mode');
+      spawnConfetti(180);
+    }
+
+    function spawnConfetti(count = 120) {
+      const colors = [
+        'rgba(56,189,248,1)',   // cyan
+        'rgba(59,130,246,1)',   // blå
+        'rgba(236,72,153,1)',   // rosa
+        'rgba(244,234,65,1)'    // gul
+      ];
+
+      const vw = window.innerWidth;
+
+      for (let i = 0; i < count; i++) {
+        const piece = document.createElement('div');
+        piece.className = 'confetti-piece';
+
+        const startX = Math.random() * vw;
+        const endX   = startX + (Math.random() * 200 - 100);
+
+        piece.style.setProperty('--x-start', startX + 'px');
+        piece.style.setProperty('--x-end', endX + 'px');
+
+        const color = colors[Math.floor(Math.random() * colors.length)];
+        piece.style.background = color;
+
+        const duration = 1200 + Math.random() * 1600;
+        const delay    = Math.random() * 400;
+
+        piece.style.left = '0';
+        piece.style.top  = '0';
+        piece.style.animationDuration = duration + 'ms';
+        piece.style.animationDelay    = delay + 'ms';
+
+        confettiEl.appendChild(piece);
+        piece.addEventListener('animationend', () => piece.remove());
+      }
+    }
+  </script>
+</body>
+</html>
